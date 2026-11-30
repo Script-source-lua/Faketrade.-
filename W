@@ -1,0 +1,390 @@
+‎if _G.MockTradeScriptLoaded then
+‎    warn("Mock Trade Script already loaded - skipping duplicate execution")
+‎    return
+‎end
+‎_G.MockTradeScriptLoaded = true
+‎local Services = {
+‎    Players = game:GetService('Players'),
+‎    ReplicatedStorage = game:GetService('ReplicatedStorage'),
+‎    RunService = game:GetService('RunService'),
+‎    UserInputService = game:GetService('UserInputService'),
+‎    TweenService = game:GetService('TweenService'),
+‎    HttpService = game:GetService('HttpService'),
+‎    Chat = game:GetService('Chat')
+‎}
+‎pcall(function()
+‎    setthreadidentity(2)
+‎end)
+‎local fakePlayerIds = {}
+‎_G.fakePlayerIds = fakePlayerIds
+‎task.spawn(function()
+‎    task.wait(0.1)
+‎    local SettingsHelper = require(Services.ReplicatedStorage:WaitForChild('Fsys')).load('SettingsHelper')
+‎    local original_get_setting_server = SettingsHelper.get_setting_server
+‎    SettingsHelper.get_setting_server = function(player, settingName, ...)
+‎        if player and player.UserId then
+‎            if fakePlayerIds[player.UserId] then return false end
+‎            if not Services.Players:GetPlayerByUserId(player.UserId) then return false end
+‎        end
+‎        local args = { ... }
+‎        local success, result = pcall(function()
+‎            return original_get_setting_server(player, settingName, table.unpack(args))
+‎        end)
+‎        if success then return result else return false end
+‎    end
+‎end)
+‎task.spawn(function()
+‎    task.wait(0.1)
+‎    local FamilyHelper = require(Services.ReplicatedStorage:WaitForChild('Fsys')).load('FamilyHelper')
+‎    local original_are_friends_family = FamilyHelper.are_friends_family
+‎    local original_is_my_friend_or_family = FamilyHelper.is_my_friend_or_family
+‎    local original_are_family_because_friends = FamilyHelper.are_family_because_friends
+‎    local original_is_my_family_because_friend = FamilyHelper.is_my_family_because_friend
+‎    FamilyHelper.are_friends_family = function(player1, player2)
+‎        if player1 and player2 and (fakePlayerIds[player1.UserId] or fakePlayerIds[player2.UserId]) then return false end
+‎        return original_are_friends_family(player1, player2)
+‎    end
+‎    FamilyHelper.is_my_friend_or_family = function(player)
+‎        if player and fakePlayerIds[player.UserId] then return false end
+‎        return original_is_my_friend_or_family(player)
+‎    end
+‎    FamilyHelper.are_family_because_friends = function(player1, player2)
+‎        if player1 and player2 and (fakePlayerIds[player1.UserId] or fakePlayerIds[player2.UserId]) then return false end
+‎        return original_are_family_because_friends(player1, player2)
+‎    end
+‎    FamilyHelper.is_my_family_because_friend = function(player)
+‎        if player and fakePlayerIds[player.UserId] then return false end
+‎        return original_is_my_family_because_friend(player)
+‎    end
+‎end)
+‎local Fsys = require(Services.ReplicatedStorage:WaitForChild('Fsys'))
+‎local Modules = {
+‎    UIManager = Fsys.load('UIManager'),
+‎    ClientData = Fsys.load('ClientData'),
+‎    TableUtil = Fsys.load('TableUtil'),
+‎    RouterClient = Fsys.load('RouterClient'),
+‎    InventoryDB = Fsys.load('InventoryDB'),
+‎    animationManager = Fsys.load('AnimationManager'),
+‎    ColorThemeManager = Fsys.load('ColorThemeManager')
+‎}
+‎if Modules.UIManager.wait_for_initialization then
+‎    Modules.UIManager:wait_for_initialization()
+‎else
+‎    task.wait(2)
+‎end
+‎local Apps = {
+‎    TradeApp = Modules.UIManager.apps.TradeApp,
+‎    BackpackApp = Modules.UIManager.apps.BackpackApp,
+‎    DialogApp = Modules.UIManager.apps.DialogApp,
+‎    HintApp = Modules.UIManager.apps.HintApp,
+‎    SettingsApp = Modules.UIManager.apps.SettingsApp,
+‎    PlayerProfileApp = Modules.UIManager.apps.PlayerProfileApp,
+‎    TradeHistoryApp = Modules.UIManager.apps.TradeHistoryApp,
+‎    TradePreviewApp = Modules.UIManager.apps.TradePreviewApp
+‎}
+‎local NegotiationFrame = Services.Players.LocalPlayer.PlayerGui.TradeApp.Frame.NegotiationFrame
+‎local function FriendHighlight(FriendValue)
+‎    NegotiationFrame.FriendHighlight.Visible = FriendValue
+‎    NegotiationFrame.FriendBorder.Visible = FriendValue
+‎    local PartnerFrame = NegotiationFrame.Header.PartnerFrame
+‎    NegotiationFrame.Header.PartnerFrame.NameLabel.FriendLabel.Visible = FriendValue
+‎    local ColorThemeManagerColor = Modules.ColorThemeManager.lookup(FriendValue and 'background' or 'saturated')
+‎    NegotiationFrame.Header.PartnerFrame.ProfileIcon.ImageColor3 = ColorThemeManagerColor
+‎    NegotiationFrame.Header.PartnerFrame.NameLabel.TextColor3 = ColorThemeManagerColor
+‎    NegotiationFrame.Header.PartnerFrame.Icon.Visible = FriendValue
+‎    NegotiationFrame.Header.PartnerFrame.Icon.Image = 'rbxassetid://84667805159408'
+‎    pcall(function()
+‎        if mockState and mockState.active then
+‎            NegotiationFrame.Header.PartnerFrame.NameLabel.Text = CONFIG.PARTNER_NAME
+‎        end
+‎    end)
+‎end
+‎do
+‎    local originalRemotes = {}
+‎    local routerInit
+‎    local routerUpvalueIndex
+‎    for idx = 1, 20 do
+‎        local ok, up = pcall(debug.getupvalue, Modules.RouterClient.init, idx)
+‎        if not ok then break end
+‎        if type(up) == "table" then
+‎            local looksLikeRemotes = false
+‎            for k, v in pairs(up) do
+‎                if type(k) == "string" and typeof(v) == "Instance" then
+‎                    looksLikeRemotes = true
+‎                end
+‎                break
+‎            end
+‎            if looksLikeRemotes then
+‎                routerInit = up
+‎                routerUpvalueIndex = idx
+‎                break
+‎            end
+‎        end
+‎    end
+‎    _G.__m0_3a_routerUpvalueIndex = routerUpvalueIndex
+‎    if routerInit then
+‎        for i, v in pairs(routerInit) do
+‎            pcall(function() v.Name = i end)
+‎            originalRemotes[i] = v
+‎        end
+‎    else
+‎        warn("[m0_3a] could not locate RouterClient remotes upvalue")
+‎    end
+‎    local spawnToys = Modules.ClientData.get("inventory").toys
+‎    local spawnLicenseUniqueId
+‎    for i, v in pairs(spawnToys) do
+‎        if v.id == "trade_license" then
+‎            spawnLicenseUniqueId = i
+‎            break
+‎        end
+‎    end
+‎    local function hookedEquip(player, uniqueId, ...)
+‎        if uniqueId == spawnLicenseUniqueId then
+‎            Modules.UIManager.set_app_visibility("TradeHistoryApp", true)
+‎        end
+‎        return originalRemotes["ToolAPI/Equip"](player, uniqueId, ...)
+‎    end
+‎    local function hookedUnequip(player, uniqueId)
+‎        if uniqueId == spawnLicenseUniqueId then
+‎            Modules.UIManager.set_app_visibility("TradeHistoryApp", false)
+‎        end
+‎        return originalRemotes["ToolAPI/Unequip"](player, uniqueId)
+‎    end
+‎    if routerUpvalueIndex then
+‎        pcall(function()
+‎            debug.setupvalue(Modules.RouterClient.init, routerUpvalueIndex,
+‎                setmetatable({
+‎                    ["ToolAPI/Equip"] = hookedEquip,
+‎                    ["ToolAPI/Unequip"] = hookedUnequip
+‎                }, {
+‎                    __index = originalRemotes,
+‎                    __newindex = function(t, k, v)
+‎                        if k == "ToolAPI/Equip" or k == "ToolAPI/Unequip" then
+‎                            rawset(t, k, v)
+‎                        else
+‎                            originalRemotes[k] = v
+‎                        end
+‎                    end
+‎                })
+‎            )
+‎        end)
+‎    end
+‎end
+‎do
+‎    if Apps.TradeHistoryApp._ORIGINAL_create_trade_frame then
+‎        Apps.TradeHistoryApp._create_trade_frame = Apps.TradeHistoryApp._ORIGINAL_create_trade_frame
+‎    end
+‎    if Apps.TradeApp._ORIGINAL_change_local_trade_state then
+‎        Apps.TradeApp._change_local_trade_state = Apps.TradeApp._ORIGINAL_change_local_trade_state
+‎    end
+‎    if Apps.TradeApp._ORIGINAL_overwrite_local_trade_state then
+‎        Apps.TradeApp._overwrite_local_trade_state = Apps.TradeApp._ORIGINAL_overwrite_local_trade_state
+‎    end
+‎    Apps.TradeHistoryApp._ORIGINAL_create_trade_frame = Apps.TradeHistoryApp._create_trade_frame
+‎    Apps.TradeApp._ORIGINAL_change_local_trade_state = Apps.TradeApp._change_local_trade_state
+‎    Apps.TradeApp._ORIGINAL_overwrite_local_trade_state = Apps.TradeApp._overwrite_local_trade_state
+‎    local spawnTradeOffers = {}
+‎    Apps.TradeApp._change_local_trade_state = function(self, change, ...)
+‎        local state = self:_get_local_trade_state()
+‎        if state and state.trade_id then
+‎            if state.sender == Services.Players.LocalPlayer and change.sender_offer then
+‎                spawnTradeOffers[state.trade_id] = {
+‎                    items = table.clone(change.sender_offer.items),
+‎                    isSender = true
+‎                }
+‎            elseif state.recipient == Services.Players.LocalPlayer and change.recipient_offer then
+‎                spawnTradeOffers[state.trade_id] = {
+‎                    items = table.clone(change.recipient_offer.items),
+‎                    isSender = false
+‎                }
+‎            end
+‎        end
+‎        return Apps.TradeApp._ORIGINAL_change_local_trade_state(self, change, ...)
+‎    end
+‎    Apps.TradeApp._overwrite_local_trade_state = function(self, trade, ...)
+‎        if not trade and Apps.TradeApp._last_trade_id then
+‎            spawnTradeOffers[Apps.TradeApp._last_trade_id] = nil
+‎        end
+‎        return Apps.TradeApp._ORIGINAL_overwrite_local_trade_state(self, trade, ...)
+‎    end
+‎    Apps.TradeHistoryApp._create_trade_frame = function(self, tradeData, ...)
+‎        if tradeData.trade_id and spawnTradeOffers[tradeData.trade_id] then
+‎            local offer = spawnTradeOffers[tradeData.trade_id]
+‎            local modified = table.clone(tradeData)
+‎            if offer.isSender then
+‎                modified.sender_items = table.clone(offer.items)
+‎            else
+‎                modified.recipient_items = table.clone(offer.items)
+‎            end
+‎            return self._ORIGINAL_create_trade_frame(self, modified, ...)
+‎        end
+‎        return self._ORIGINAL_create_trade_frame(self, tradeData, ...)
+‎    end
+‎end
+‎do
+‎    local spawnData
+‎    local _spawnOverwrite = Modules.UIManager.apps.TradeApp._overwrite_local_trade_state
+‎    Modules.UIManager.apps.TradeApp._overwrite_local_trade_state = function(self, trade, ...)
+‎        if trade then
+‎            local offer = trade.sender == Services.Players.LocalPlayer and trade.sender_offer or trade.recipient == Services.Players.LocalPlayer and trade.recipient_offer
+‎            if offer then
+‎                if spawnData then offer.items = spawnData end
+‎            end
+‎        else
+‎            spawnData = nil
+‎        end
+‎        return _spawnOverwrite(self, trade, ...)
+‎    end
+‎    local _spawnChange = Modules.UIManager.apps.TradeApp._change_local_trade_state
+‎    Modules.UIManager.apps.TradeApp._change_local_trade_state = function(self, change, ...)
+‎        local trade = Modules.UIManager.apps.TradeApp.local_trade_state
+‎        if trade then
+‎            local team = trade.sender == Services.Players.LocalPlayer and "sender_offer" or trade.recipient == Services.Players.LocalPlayer and "recipient_offer"
+‎            if team then
+‎                local offer = change[team]
+‎                if offer and offer.items then spawnData = offer.items end
+‎            end
+‎        end
+‎        return _spawnChange(self, change, ...)
+‎    end
+‎end
+‎local PetData = {}
+‎PetData.downloader = Fsys.load('DownloadClient')
+‎PetData.petModels = {}
+‎local function getPetModel(kind)
+‎    if PetData.petModels[kind] then return PetData.petModels[kind]:Clone() end
+‎    local success, streamed = pcall(function()
+‎        local promise = PetData.downloader.promise_download_copy('Pets', kind)
+‎        if promise then return promise:expect() end
+‎        return nil
+‎    end)
+‎    if success and streamed then
+‎        PetData.petModels[kind] = streamed
+‎        return streamed:Clone()
+‎    else
+‎        warn('Failed to download pet model for:', kind)
+‎        return nil
+‎    end
+‎end
+‎if not Apps.TradeApp then return end
+‎PetData.petDisplayNames = {}
+‎for category, items in pairs(Modules.InventoryDB) do
+‎    if category == "pets" then
+‎        for id, petinfo in pairs(items) do
+‎            PetData.petDisplayNames[id] = petinfo.name
+‎        end
+‎    end
+‎end
+‎local fallbackPetValues = {
+‎    ["Bat Dragon"] = {name = "Bat Dragon", ["rvalue - nopotion"] = 503, ["rvalue - fly&ride"] = 491, ["nvalue - fly&ride"] = 1280, ["mvalue - fly&ride"] = 3620},
+‎    ["Shadow Dragon"] = {name = "Shadow Dragon", ["rvalue - nopotion"] = 473, ["rvalue - fly&ride"] = 331, ["nvalue - fly&ride"] = 777, ["mvalue - fly&ride"] = 1950},
+‎    ["Giraffe"] = {name = "Giraffe", ["rvalue - nopotion"] = 230, ["rvalue - fly&ride"] = 220, ["nvalue - fly&ride"] = 536, ["mvalue - fly&ride"] = 1870},
+‎    ["Frost Dragon"] = {name = "Frost Dragon", ["rvalue - nopotion"] = 181, ["rvalue - fly&ride"] = 170, ["nvalue - fly&ride"] = 361, ["mvalue - fly&ride"] = 1050},
+‎    ["Owl"] = {name = "Owl", ["rvalue - nopotion"] = 144, ["rvalue - fly&ride"] = 142, ["nvalue - fly&ride"] = 389, ["mvalue - fly&ride"] = 1430},
+‎    ["Parrot"] = {name = "Parrot", ["rvalue - nopotion"] = 112.5, ["rvalue - fly&ride"] = 111.5, ["nvalue - fly&ride"] = 242, ["mvalue - fly&ride"] = 840},
+‎    ["Crow"] = {name = "Crow", ["rvalue - nopotion"] = 93, ["rvalue - fly&ride"] = 92.5, ["nvalue - fly&ride"] = 233, ["mvalue - fly&ride"] = 920},
+‎    ["Evil Unicorn"] = {name = "Evil Unicorn", ["rvalue - nopotion"] = 80.5, ["rvalue - fly&ride"] = 80, ["nvalue - fly&ride"] = 174, ["mvalue - fly&ride"] = 670},
+‎    ["African Wild Dog"] = {name = "African Wild Dog", ["rvalue - nopotion"] = 57, ["rvalue - fly&ride"] = 58, ["nvalue - fly&ride"] = 192, ["mvalue - fly&ride"] = 720},
+‎    ["Hedgehog"] = {name = "Hedgehog", ["rvalue - nopotion"] = 53.5, ["rvalue - fly&ride"] = 54, ["nvalue - fly&ride"] = 182, ["mvalue - fly&ride"] = 705},
+‎    ["Balloon Unicorn"] = {name = "Balloon Unicorn", ["rvalue - nopotion"] = 51.5, ["rvalue - fly&ride"] = 53, ["nvalue - fly&ride"] = 186, ["mvalue - fly&ride"] = 730},
+‎    ["Diamond Butterfly"] = {name = "Diamond Butterfly", ["rvalue - nopotion"] = 51, ["rvalue - fly&ride"] = 49, ["nvalue - fly&ride"] = 160, ["mvalue - fly&ride"] = 565},
+‎    ["Blazing Lion"] = {name = "Blazing Lion", ["rvalue - nopotion"] = 46, ["rvalue - fly&ride"] = 48, ["nvalue - fly&ride"] = 175, ["mvalue - fly&ride"] = 708},
+‎    ["Orchid Butterfly"] = {name = "Orchid Butterfly", ["rvalue - nopotion"] = 44, ["rvalue - fly&ride"] = 45, ["nvalue - fly&ride"] = 183, ["mvalue - fly&ride"] = 735},
+‎    ["Dalmatian"] = {name = "Dalmatian", ["rvalue - nopotion"] = 43.5, ["rvalue - fly&ride"] = 44, ["nvalue - fly&ride"] = 134, ["mvalue - fly&ride"] = 490},
+‎    ["Arctic Reindeer"] = {name = "Arctic Reindeer", ["rvalue - nopotion"] = 39, ["rvalue - fly&ride"] = 38, ["nvalue - fly&ride"] = 80, ["mvalue - fly&ride"] = 302},
+‎    ["Giant Panda"] = {name = "Giant Panda", ["rvalue - nopotion"] = 35, ["rvalue - fly&ride"] = 35, ["nvalue - fly&ride"] = 155, ["mvalue - fly&ride"] = 650},
+‎    ["Cryptid"] = {name = "Cryptid", ["rvalue - nopotion"] = 26.5, ["rvalue - fly&ride"] = 28, ["nvalue - fly&ride"] = 97, ["mvalue - fly&ride"] = 330},
+‎    ["Haetae"] = {name = "Haetae", ["rvalue - nopotion"] = 25.5, ["rvalue - fly&ride"] = 26, ["nvalue - fly&ride"] = 105, ["mvalue - fly&ride"] = 430},
+‎    ["Cow"] = {name = "Cow", ["rvalue - nopotion"] = 23, ["rvalue - fly&ride"] = 25.5, ["nvalue - fly&ride"] = 58.5, ["mvalue - fly&ride"] = 212},
+‎    ["Pelican"] = {name = "Pelican", ["rvalue - nopotion"] = 24, ["rvalue - fly&ride"] = 25, ["nvalue - fly&ride"] = 99, ["mvalue - fly&ride"] = 410},
+‎    ["Strawberry Shortcake Bat Dragon"] = {name = "Strawberry Shortcake Bat Dragon", ["rvalue - nopotion"] = 22, ["rvalue - fly&ride"] = 23.5, ["nvalue - fly&ride"] = 69, ["mvalue - fly&ride"] = 217},
+‎    ["Peppermint Penguin"] = {name = "Peppermint Penguin", ["rvalue - nopotion"] = 21.25, ["rvalue - fly&ride"] = 22.75, ["nvalue - fly&ride"] = 71, ["mvalue - fly&ride"] = 240},
+‎    ["Turtle"] = {name = "Turtle", ["rvalue - nopotion"] = 20, ["rvalue - fly&ride"] = 22.5, ["nvalue - fly&ride"] = 48.5, ["mvalue - fly&ride"] = 128.5},
+‎    ["Chocolate Chip Bat Dragon"] = {name = "Chocolate Chip Bat Dragon", ["rvalue - nopotion"] = 20, ["rvalue - fly&ride"] = 21.5, ["nvalue - fly&ride"] = 67, ["mvalue - fly&ride"] = 214},
+‎    ["Monkey King"] = {name = "Monkey King", ["rvalue - nopotion"] = 21, ["rvalue - fly&ride"] = 20, ["nvalue - fly&ride"] = 69, ["mvalue - fly&ride"] = 275},
+‎    ["Flamingo"] = {name = "Flamingo", ["rvalue - nopotion"] = 17.5, ["rvalue - fly&ride"] = 18, ["nvalue - fly&ride"] = 71, ["mvalue - fly&ride"] = 280},
+‎    ["Mini Pig"] = {name = "Mini Pig", ["rvalue - nopotion"] = 17.5, ["rvalue - fly&ride"] = 18, ["nvalue - fly&ride"] = 72, ["mvalue - fly&ride"] = 295},
+‎    ["Hot Doggo"] = {name = "Hot Doggo", ["rvalue - nopotion"] = 16, ["rvalue - fly&ride"] = 16.5, ["nvalue - fly&ride"] = 68, ["mvalue - fly&ride"] = 286},
+‎    ["Kangaroo"] = {name = "Kangaroo", ["rvalue - nopotion"] = 15, ["rvalue - fly&ride"] = 16.5, ["nvalue - fly&ride"] = 36, ["mvalue - fly&ride"] = 101.5},
+‎    ["Albino Monkey"] = {name = "Albino Monkey", ["rvalue - nopotion"] = 15.25, ["rvalue - fly&ride"] = 15.5, ["nvalue - fly&ride"] = 50, ["mvalue - fly&ride"] = 204},
+‎    ["Elephant"] = {name = "Elephant", ["rvalue - nopotion"] = 15, ["rvalue - fly&ride"] = 15.5, ["nvalue - fly&ride"] = 47.5, ["mvalue - fly&ride"] = 195},
+‎    ["Candyfloss Chick"] = {name = "Candyfloss Chick", ["rvalue - nopotion"] = 13.5, ["rvalue - fly&ride"] = 14.5, ["nvalue - fly&ride"] = 54.5, ["mvalue - fly&ride"] = 220},
+‎    ["Crocodile"] = {name = "Crocodile", ["rvalue - nopotion"] = 11.75, ["rvalue - fly&ride"] = 12.75, ["nvalue - fly&ride"] = 43, ["mvalue - fly&ride"] = 172},
+‎    ["Blue Dog"] = {name = "Blue Dog", ["rvalue - nopotion"] = 12, ["rvalue - fly&ride"] = 12, ["nvalue - fly&ride"] = 42, ["mvalue - fly&ride"] = 162},
+‎    ["Sugar Glider"] = {name = "Sugar Glider", ["rvalue - nopotion"] = 11.5, ["rvalue - fly&ride"] = 12, ["nvalue - fly&ride"] = 49, ["mvalue - fly&ride"] = 207},
+‎    ["Caterpillar"] = {name = "Caterpillar", ["rvalue - nopotion"] = 11.5, ["rvalue - fly&ride"] = 12, ["nvalue - fly&ride"] = 50, ["mvalue - fly&ride"] = 210},
+‎    ["Lion"] = {name = "Lion", ["rvalue - nopotion"] = 11, ["rvalue - fly&ride"] = 12, ["nvalue - fly&ride"] = 40, ["mvalue - fly&ride"] = 167},
+‎    ["Fairy Bat Dragon"] = {name = "Fairy Bat Dragon", ["rvalue - nopotion"] = 9.5, ["rvalue - fly&ride"] = 10.75, ["nvalue - fly&ride"] = 36, ["mvalue - fly&ride"] = 140},
+‎    ["Winged Tiger"] = {name = "Winged Tiger", ["rvalue - nopotion"] = 7, ["rvalue - fly&ride"] = 7.5, ["nvalue - fly&ride"] = 33.5, ["mvalue - fly&ride"] = 146},
+‎    ["Goat"] = {name = "Goat", ["rvalue - nopotion"] = 6.75, ["rvalue - fly&ride"] = 7.25, ["nvalue - fly&ride"] = 30, ["mvalue - fly&ride"] = 136},
+‎    ["Lion Cub"] = {name = "Lion Cub", ["rvalue - nopotion"] = 6.5, ["rvalue - fly&ride"] = 7, ["nvalue - fly&ride"] = 29.5, ["mvalue - fly&ride"] = 131},
+‎    ["Sheeeeep"] = {name = "Sheeeeep", ["rvalue - nopotion"] = 5.5, ["rvalue - fly&ride"] = 6, ["nvalue - fly&ride"] = 25, ["mvalue - fly&ride"] = 113},
+‎    ["Shark Puppy"] = {name = "Shark Puppy", ["rvalue - nopotion"] = 5.5, ["rvalue - fly&ride"] = 6, ["nvalue - fly&ride"] = 27, ["mvalue - fly&ride"] = 117},
+‎    ["Jellyfish"] = {name = "Jellyfish", ["rvalue - nopotion"] = 5.5, ["rvalue - fly&ride"] = 6, ["nvalue - fly&ride"] = 25, ["mvalue - fly&ride"] = 113},
+‎    ["Meerkat"] = {name = "Meerkat", ["rvalue - nopotion"] = 5.25, ["rvalue - fly&ride"] = 5.75, ["nvalue - fly&ride"] = 26, ["mvalue - fly&ride"] = 114},
+‎    ["Nessie"] = {name = "Nessie", ["rvalue - nopotion"] = 5, ["rvalue - fly&ride"] = 5.5, ["nvalue - fly&ride"] = 24, ["mvalue - fly&ride"] = 109},
+‎    ["Pink Cat"] = {name = "Pink Cat", ["rvalue - nopotion"] = 4.75, ["rvalue - fly&ride"] = 5.25, ["nvalue - fly&ride"] = 20, ["mvalue - fly&ride"] = 86},
+‎    ["Hare"] = {name = "Hare", ["rvalue - nopotion"] = 4.5, ["rvalue - fly&ride"] = 5, ["nvalue - fly&ride"] = 20.5, ["mvalue - fly&ride"] = 87},
+‎    ["Zombie Buffalo"] = {name = "Zombie Buffalo", ["rvalue - nopotion"] = 4.25, ["rvalue - fly&ride"] = 4.75, ["nvalue - fly&ride"] = 21, ["mvalue - fly&ride"] = 94},
+‎    ["Many Mackerel"] = {name = "Many Mackerel", ["rvalue - nopotion"] = 4.25, ["rvalue - fly&ride"] = 4.75, ["nvalue - fly&ride"] = 21, ["mvalue - fly&ride"] = 94},
+‎    ["Honey Badger"] = {name = "Honey Badger", ["rvalue - nopotion"] = 3.5, ["rvalue - fly&ride"] = 4, ["nvalue - fly&ride"] = 17.5, ["mvalue - fly&ride"] = 75},
+‎    ["Unicorn"] = {name = "Unicorn", ["rvalue - nopotion"] = 3, ["rvalue - fly&ride"] = 4, ["nvalue - fly&ride"] = 15, ["mvalue - fly&ride"] = 44},
+‎    ["Happy Clam"] = {name = "Happy Clam", ["rvalue - nopotion"] = 3.25, ["rvalue - fly&ride"] = 3.75, ["nvalue - fly&ride"] = 16, ["mvalue - fly&ride"] = 68},
+‎    ["Rhino"] = {name = "Rhino", ["rvalue - nopotion"] = 1.5, ["rvalue - fly&ride"] = 2, ["nvalue - fly&ride"] = 7, ["mvalue - fly&ride"] = 35},
+‎    ["Ram"] = {name = "Ram", ["rvalue - nopotion"] = 1.5, ["rvalue - fly&ride"] = 2, ["nvalue - fly&ride"] = 10, ["mvalue - fly&ride"] = 43},
+‎    ["Yeti"] = {name = "Yeti", ["rvalue - nopotion"] = 0.65, ["rvalue - fly&ride"] = 1.15, ["nvalue - fly&ride"] = 5.25, ["mvalue - fly&ride"] = 26},
+‎    ["Frostbite Bear"] = {name = "Frostbite Bear", ["rvalue - nopotion"] = 7.75, ["rvalue - fly&ride"] = 8.25, ["nvalue - fly&ride"] = 37, ["mvalue - fly&ride"] = 160},
+‎    ["Cat"] = {name = "Cat", ["rvalue - nopotion"] = 0.02, ["rvalue - fly&ride"] = 0.42, ["nvalue - fly&ride"] = 0.5, ["mvalue - fly&ride"] = 1.5},
+‎    ["Dog"] = {name = "Dog", ["rvalue - nopotion"] = 0.02, ["rvalue - fly&ride"] = 0.42, ["nvalue - fly&ride"] = 0.5, ["mvalue - fly&ride"] = 1.5},
+‎    ["Lunar Tiger"] = {name = "Lunar Tiger", ["rvalue - nopotion"] = 0.05, ["rvalue - fly&ride"] = 0.55, ["nvalue - fly&ride"] = 0.75, ["mvalue - fly&ride"] = 2.5},
+‎    ["King Bee"] = {name = "King Bee", ["rvalue - nopotion"] = 2.5, ["rvalue - fly&ride"] = 3, ["nvalue - fly&ride"] = 12, ["mvalue - fly&ride"] = 50},
+‎    ["Queen Bee"] = {name = "Queen Bee", ["rvalue - nopotion"] = 8, ["rvalue - fly&ride"] = 8.5, ["nvalue - fly&ride"] = 35, ["mvalue - fly&ride"] = 145},
+‎    ["Dragon"] = {name = "Dragon", ["rvalue - nopotion"] = 2, ["rvalue - fly&ride"] = 2.5, ["nvalue - fly&ride"] = 10, ["mvalue - fly&ride"] = 40},
+‎    ["Griffin"] = {name = "Griffin", ["rvalue - nopotion"] = 1.5, ["rvalue - fly&ride"] = 2, ["nvalue - fly&ride"] = 8, ["mvalue - fly&ride"] = 32},
+‎    ["Golden Unicorn"] = {name = "Golden Unicorn", ["rvalue - nopotion"] = 3.5, ["rvalue - fly&ride"] = 4, ["nvalue - fly&ride"] = 16, ["mvalue - fly&ride"] = 65},
+‎    ["Golden Dragon"] = {name = "Golden Dragon", ["rvalue - nopotion"] = 3.5, ["rvalue - fly&ride"] = 4, ["nvalue - fly&ride"] = 16, ["mvalue - fly&ride"] = 65},
+‎    ["Golden Griffin"] = {name = "Golden Griffin", ["rvalue - nopotion"] = 3, ["rvalue - fly&ride"] = 3.5, ["nvalue - fly&ride"] = 14, ["mvalue - fly&ride"] = 58},
+‎    ["Diamond Unicorn"] = {name = "Diamond Unicorn", ["rvalue - nopotion"] = 5, ["rvalue - fly&ride"] = 5.5, ["nvalue - fly&ride"] = 22, ["mvalue - fly&ride"] = 90},
+‎    ["Diamond Dragon"] = {name = "Diamond Dragon", ["rvalue - nopotion"] = 5, ["rvalue - fly&ride"] = 5.5, ["nvalue - fly&ride"] = 22, ["mvalue - fly&ride"] = 90},
+‎    ["Diamond Griffin"] = {name = "Diamond Griffin", ["rvalue - nopotion"] = 4.5, ["rvalue - fly&ride"] = 5, ["nvalue - fly&ride"] = 20, ["mvalue - fly&ride"] = 82},
+‎    ["Frost Fury"] = {name = "Frost Fury", ["rvalue - nopotion"] = 4, ["rvalue - fly&ride"] = 4.5, ["nvalue - fly&ride"] = 18, ["mvalue - fly&ride"] = 75},
+‎    ["Snow Owl"] = {name = "Snow Owl", ["rvalue - nopotion"] = 2, ["rvalue - fly&ride"] = 2.5, ["nvalue - fly&ride"] = 10, ["mvalue - fly&ride"] = 42},
+‎    ["T-Rex"] = {name = "T-Rex", ["rvalue - nopotion"] = 3, ["rvalue - fly&ride"] = 3.5, ["nvalue - fly&ride"] = 14, ["mvalue - fly&ride"] = 58},
+‎    ["Dodo"] = {name = "Dodo", ["rvalue - nopotion"] = 2.5, ["rvalue - fly&ride"] = 3, ["nvalue - fly&ride"] = 12, ["mvalue - fly&ride"] = 50},
+‎    ["Skele-Rex"] = {name = "Skele-Rex", ["rvalue - nopotion"] = 4, ["rvalue - fly&ride"] = 4.5, ["nvalue - fly&ride"] = 18, ["mvalue - fly&ride"] = 75},
+‎    ["Cerberus"] = {name = "Cerberus", ["rvalue - nopotion"] = 1.5, ["rvalue - fly&ride"] = 2, ["nvalue - fly&ride"] = 8, ["mvalue - fly&ride"] = 33},
+‎    ["Robo Dog"] = {name = "Robo Dog", ["rvalue - nopotion"] = 1, ["rvalue - fly&ride"] = 1.5, ["nvalue - fly&ride"] = 6, ["mvalue - fly&ride"] = 25},
+‎    ["Guardian Lion"] = {name = "Guardian Lion", ["rvalue - nopotion"] = 1.5, ["rvalue - fly&ride"] = 2, ["nvalue - fly&ride"] = 8, ["mvalue - fly&ride"] = 33},
+‎    ["Peacock"] = {name = "Peacock", ["rvalue - nopotion"] = 2, ["rvalue - fly&ride"] = 2.5, ["nvalue - fly&ride"] = 10, ["mvalue - fly&ride"] = 42},
+‎    ["Axolotl"] = {name = "Axolotl", ["rvalue - nopotion"] = 2.5, ["rvalue - fly&ride"] = 3, ["nvalue - fly&ride"] = 12, ["mvalue - fly&ride"] = 50},
+‎    ["Phoenix"] = {name = "Phoenix", ["rvalue - nopotion"] = 3, ["rvalue - fly&ride"] = 3.5, ["nvalue - fly&ride"] = 14, ["mvalue - fly&ride"] = 58},
+‎    ["Goldhorn"] = {name = "Goldhorn", ["rvalue - nopotion"] = 2, ["rvalue - fly&ride"] = 2.5, ["nvalue - fly&ride"] = 10, ["mvalue - fly&ride"] = 42},
+‎    ["Shark"] = {name = "Shark", ["rvalue - nopotion"] = 2.5, ["rvalue - fly&ride"] = 3, ["nvalue - fly&ride"] = 12, ["mvalue - fly&ride"] = 50},
+‎    ["Octopus"] = {name = "Octopus", ["rvalue - nopotion"] = 3, ["rvalue - fly&ride"] = 3.5, ["nvalue - fly&ride"] = 14, ["mvalue - fly&ride"] = 58},
+‎    ["Metal Ox"] = {name = "Metal Ox", ["rvalue - nopotion"] = 0.5, ["rvalue - fly&ride"] = 1, ["nvalue - fly&ride"] = 4, ["mvalue - fly&ride"] = 17},
+‎    ["Lunar Gold Tiger"] = {name = "Lunar Gold Tiger", ["rvalue - nopotion"] = 2, ["rvalue - fly&ride"] = 2.5, ["nvalue - fly&ride"] = 10, ["mvalue - fly&ride"] = 42},
+‎    ["Dancing Dragon"] = {name = "Dancing Dragon", ["rvalue - nopotion"] = 3.5, ["rvalue - fly&ride"] = 4, ["nvalue - fly&ride"] = 16, ["mvalue - fly&ride"] = 65},
+‎    ["Capricorn"] = {name = "Capricorn", ["rvalue - nopotion"] = 2.5, ["rvalue - fly&ride"] = 3, ["nvalue - fly&ride"] = 12, ["mvalue - fly&ride"] = 50},
+‎    ["Lavender Dragon"] = {name = "Lavender Dragon", ["rvalue - nopotion"] = 10, ["rvalue - fly&ride"] = 10.5, ["nvalue - fly&ride"] = 42, ["mvalue - fly&ride"] = 175},
+‎    ["Ice Golem"] = {name = "Ice Golem", ["rvalue - nopotion"] = 2.5, ["rvalue - fly&ride"] = 3, ["nvalue - fly&ride"] = 12, ["mvalue - fly&ride"] = 50},
+‎    ["Hawk"] = {name = "Hawk", ["rvalue - nopotion"] = 2, ["rvalue - fly&ride"] = 2.5, ["nvalue - fly&ride"] = 10, ["mvalue - fly&ride"] = 42},
+‎    ["Chimera"] = {name = "Chimera", ["rvalue - nopotion"] = 2.5, ["rvalue - fly&ride"] = 3, ["nvalue - fly&ride"] = 12, ["mvalue - fly&ride"] = 50},
+‎    ["Maneki-Neko"] = {name = "Maneki-Neko", ["rvalue - nopotion"] = 3, ["rvalue - fly&ride"] = 3.5, ["nvalue - fly&ride"] = 14, ["mvalue - fly&ride"] = 58},
+‎    ["Winged Horse"] = {name = "Winged Horse", ["rvalue - nopotion"] = 3, ["rvalue - fly&ride"] = 3.5, ["nvalue - fly&ride"] = 14, ["mvalue - fly&ride"] = 58},
+‎    ["Fallow Deer"] = {name = "Fallow Deer", ["rvalue - nopotion"] = 2, ["rvalue - fly&ride"] = 2.5, ["nvalue - fly&ride"] = 10, ["mvalue - fly&ride"] = 42},
+‎    ["Mechapup"] = {name = "Mechapup", ["rvalue - nopotion"] = 1, ["rvalue - fly&ride"] = 1.5, ["nvalue - fly&ride"] = 6, ["mvalue - fly&ride"] = 25},
+‎    ["Albino Bat"] = {name = "Albino Bat", ["rvalue - nopotion"] = 1, ["rvalue - fly&ride"] = 1.5, ["nvalue - fly&ride"] = 6, ["mvalue - fly&ride"] = 25},
+‎    ["Arctic Fox"] = {name = "Arctic Fox", ["rvalue - nopotion"] = 2.5, ["rvalue - fly&ride"] = 3, ["nvalue - fly&ride"] = 12, ["mvalue - fly&ride"] = 50},
+‎    ["Bee"] = {name = "Bee", ["rvalue - nopotion"] = 0.5, ["rvalue - fly&ride"] = 1, ["nvalue - fly&ride"] = 4, ["mvalue - fly&ride"] = 17},
+‎    ["Business Monkey"] = {name = "Business Monkey", ["rvalue - nopotion"] = 4, ["rvalue - fly&ride"] = 4.5, ["nvalue - fly&ride"] = 18, ["mvalue - fly&ride"] = 75},
+‎    ["Clownfish"] = {name = "Clownfish", ["rvalue - nopotion"] = 0.5, ["rvalue - fly&ride"] = 1, ["nvalue - fly&ride"] = 4, ["mvalue - fly&ride"] = 17},
+‎    ["Deinonychus"] = {name = "Deinonychus", ["rvalue - nopotion"] = 1, ["rvalue - fly&ride"] = 1.5, ["nvalue - fly&ride"] = 6, ["mvalue - fly&ride"] = 25},
+‎    ["Frog"] = {name = "Frog", ["rvalue - nopotion"] = 1, ["rvalue - fly&ride"] = 1.5, ["nvalue - fly&ride"] = 6, ["mvalue - fly&ride"] = 25},
+‎    ["Ghost Bunny"] = {name = "Ghost Bunny", ["rvalue - nopotion"] = 1.5, ["rvalue - fly&ride"] = 2, ["nvalue - fly&ride"] = 8, ["mvalue - fly&ride"] = 33},
+‎    ["Ginger Cat"] = {name = "Ginger Cat", ["rvalue - nopotion"] = 0.25, ["rvalue - fly&ride"] = 0.75, ["nvalue - fly&ride"] = 3, ["mvalue - fly&ride"] = 12},
+‎    ["Horse"] = {name = "Horse", ["rvalue - nopotion"] = 0.25, ["rvalue - fly&ride"] = 0.75, ["nvalue - fly&ride"] = 3, ["mvalue - fly&ride"] = 12},
+‎    ["Koala"] = {name = "Koala", ["rvalue - nopotion"] = 0.5, ["rvalue - fly&ride"] = 1, ["nvalue - fly&ride"] = 4, ["mvalue - fly&ride"] = 17},
+‎    ["Lamb"] = {name = "Lamb", ["rvalue - nopotion"] = 1.5, ["rvalue - fly&ride"] = 2, ["nvalue - fly&ride"] = 8, ["mvalue - fly&ride"] = 33},
+‎    ["Llama"] = {name = "Llama", ["rvalue - nopotion"] = 3, ["rvalue - fly&ride"] = 3.5, ["nvalue - fly&ride"] = 14, ["mvalue - fly&ride"] = 58},
+‎    ["Penguin"] = {name = "Penguin", ["rvalue - nopotion"] = 0.5, ["rvalue - fly&ride"] = 1, ["nvalue - fly&ride"] = 4, ["mvalue - fly&ride"] = 17},
+‎    ["Pig"] = {name = "Pig", ["rvalue - nopotion"] = 2, ["rvalue - fly&ride"] = 2.5, ["nvalue - fly&ride"] = 10, 
